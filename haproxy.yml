@@ -1,0 +1,31 @@
+---
+- name: HAProxy на узле lb
+  hosts: balancers
+
+  tasks:
+    - name: Установить HAProxy
+      ansible.builtin.apt:
+        name: haproxy
+        state: present
+        lock_timeout: 600
+
+    - name: Положить конфиг HAProxy
+      ansible.builtin.template:
+        src: haproxy.cfg.j2
+        dest: /etc/haproxy/haproxy.cfg
+        owner: root
+        mode: "0644"
+        validate: haproxy -c -f %s
+      notify: Перезагрузить HAProxy
+
+    - name: Включить и запустить HAProxy
+      ansible.builtin.systemd:
+        name: haproxy
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Перезагрузить HAProxy
+      ansible.builtin.systemd:
+        name: haproxy
+        state: reloaded

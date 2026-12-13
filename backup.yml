@@ -1,0 +1,57 @@
+---
+- name: Настройка узла backup
+  hosts: backups
+  vars:
+    pg_replicator_password: "project-replicator-pw"
+    backup_user: pgbackup
+    backup_dir: /var/backups/pg
+
+  tasks:
+    - name: Установить клиент PostgreSQL
+      ansible.builtin.apt:
+        name: postgresql-client
+        state: present
+        lock_timeout: 600
+
+    - name: Создать системного пользователя для бэкапов
+      ansible.builtin.user:
+        name: "{{ backup_user }}"
+        system: true
+        shell: /bin/bash
+        home: /var/lib/pgbackup
+        create_home: true
+
+    - name: Директория для копий
+      ansible.builtin.file:
+        path: "{{ backup_dir }}"
+        state: directory
+        owner: "{{ backup_user }}"
+        mode: "0750"
+
+    - name: Файл с паролем .pgpass (host:port:db:user:password)
+      ansible.builtin.copy:
+        dest: /var/lib/pgbackup/.pgpass
+        content: "lb:5001:replication:replicator:{{ pg_replicator_password }}\n"
+        owner: "{{ backup_user }}"
+        mode: "0600"
+      no_log: true
+    
+    - name: Установить сервер PostgreSQL
+      ansible.builtin.apt:
+        name: postgresql
+        state: present
+
+    - name: Узнать, какие кластеры создал пакет
+      ansible.builtin.command: pg_lsclusters -h
+      register: restore_clusters
+      changed_when: false
+
+    - name: Удалить кластер по умолчанию (main)
+      ansible.builtin.command: pg_dropcluster --stop {{ item.split()[0] }} {{ item.split()[1] }}
+      loop: "{{ restore_clusters.stdout_lines  }}"
+
+    - name: Не запускать PostgreSQL как службу
+      ansible.builtin.systemd:
+        name: postgresql
+        state: stopped
+        enabled: false

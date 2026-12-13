@@ -1,0 +1,31 @@
+---
+- name: Класстер etcd на узлах PostgreSQL
+  hosts: pg
+
+  tasks:
+    - name: Установить etcd
+      ansible.builtin.apt:
+        name:
+          - etcd-server
+          - etcd-client
+        state: present
+        lock_timeout: 600
+
+    - name: Положить конфиг etcd
+      ansible.builtin.template:
+        src: etcd.j2
+        dest: /etc/default/etcd
+        owner: root
+        mode: "0644"
+      notify: Перезапустить etcd
+
+    - name: Включить etcd в автозапуск
+      ansible.builtin.systemd:
+        name: etcd
+        enabled: true
+
+  handlers:
+    - name: Перезапустить etcd
+      ansible.builtin.systemd:
+        name: etcd
+        state: restarted

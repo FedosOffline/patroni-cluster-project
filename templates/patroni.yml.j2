@@ -1,0 +1,48 @@
+# Руками не править
+scope: pg-cluster
+name: {{ inventory_hostname }}
+
+restapi: 
+    listen: 0.0.0.0:8008
+    connect_address: {{ ansible_host }}:8008
+
+etcd3:
+    hosts: {% for h in groups['pg'] %}{{ hostvars[h].ansible_host }}:2379{% if not loop.last %},{% endif %}{% endfor %}
+
+bootstrap:
+    dcs:
+        ttl: 30
+        loop_wait: 10
+        retry_timeout: 10
+        maximum_lag_on_failover: 1048576
+        postgresql:
+            use_pg_rewind: true
+            use_slots: true
+            parameters:
+                wal_level: replica
+                hot_standby: "on"
+                max_wal_senders: 10
+                max_replication_slots: 10
+                wal_log_hints: "on"
+    initdb:
+        - encoding: UTF8
+        - data-checksums
+
+postgresql:
+    listen: 0.0.0.0:5432
+    connect_address: {{ ansible_host }}:5432
+    data_dir: /var/lib/postgresql/{{ pg_version }}/patroni
+    bin_dir: /usr/lib/postgresql/{{ pg_version }}/bin
+    authentication:
+        superuser:
+            username: postgres
+            password: "{{ pg_superuser_password }}"
+        replication:
+            username: replicator
+            password: "{{ pg_replicator_password }}"
+    pg_hba:
+        - local all all peer
+        - host replication replicator 127.0.0.1/32 scram-sha-256
+        - host all all 127.0.0.1/32 scram-sha-256
+        - host replication replicator {{ pg_subnet }} scram-sha-256
+        - host all all {{ pg_subnet }} scram-sha-256

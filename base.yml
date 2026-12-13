@@ -1,0 +1,40 @@
+---
+- name: Базовая настройка узлов
+  hosts: all
+
+  tasks: 
+    - name: Выровнять часы, если ВМ отстаёт (бывает после отката снимка)
+      ansible.builtin.command: date -u -s @{{ lookup('pipe', 'date +%s') }}
+      when: (ansible_facts['date_time']['epoch'] | int - lookup('pipe', 'date +%s') | int) | abs > 60
+            
+    - name: Обновить индекс пакетов
+      ansible.builtin.apt:
+        update_cache: true
+        lock_timeout: 600
+      changed_when: false
+
+    - name: Установить базовые пакеты
+      ansible.builtin.apt:
+        name:
+          - curl
+          - mc
+          - htop
+          - jq
+        state: present
+        lock_timeout: 600
+
+    - name: Прописать все узлы в /etc/hosts
+      ansible.builtin.blockinfile:
+        path: /etc/hosts
+        marker: "# {mark} ANSIBLE-PROJECT HOSTS"
+        block: |
+          {% for h in groups['all'] %}
+          {{ hostvars[h].ansible_host }} {{ h }}
+          {% endfor %}
+          
+    - name: Убрать запись hostname 127.0.1.1
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '^127\.0\.1\.1\s'
+        state: absent
+    

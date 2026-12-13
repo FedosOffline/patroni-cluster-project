@@ -1,0 +1,48 @@
+---
+- name: Наполнение базы appdb
+  hosts: localhost
+  connection: local
+  become: false
+  gather_facts: false
+  vars:
+    pg_superuser_password: "project-postgres-pw"
+    psql: "psql -h {{ hostvars['lb'].ansible_host }} -p 5000 -U postgres"
+  environment:
+    PGPASSWORD: "{{ pg_superuser_password }}"
+
+  tasks:
+    - name: Дождаться, пока порт 5000 приведет на лидера
+      ansible.builtin.shell: '{{ psql }} -Atc "select pg_is_in_recovery()"'
+      register: primary_check
+      changed_when: false
+      retries: 20
+      delay: 5
+      until: primary_check.rc == 0 and primary_check.stdout == "f"
+    
+    - name: Проверить есть ли уже база appdb
+      ansible.builtin.shell: '{{ psql }} -Atc "select 1 from pg_database where datname = ''appdb''"'
+      register: db_exists
+      changed_when: false
+      retries: 12
+      delay: 5
+      until: db_exists.rc == 0
+
+    - name: Создать и наполнить базу (если ее еще нет)
+      when: db_exists.stdout != "1"
+      block:
+        - name: Создать базу
+          ansible.builtin.command: '{{ psql }} -c "CREATE DATABASE appdb"'
+
+        - name: Таблицы customers и events
+          ansible.builtin.shell: |
+            {{ psql }} -d appdb -c "CREATE TABLE customers AS SELECT g AS id, 'Customer ' || g AS name, 'user' || g || '@example.com' AS email, (ARRAY['Moscow', 'Novosibirsk', 'Saint-Petersburg', 'Almaty', 'Berlin'])[1 + g % 5] AS city FROM generate_series(1,200000) AS g;"
+            {{ psql }} -d appdb -c "CREATE TABLE events (id bigint, customer_id int, created_at timestamptz, payload text);"
+
+        - name: Заливка событий (5 пачек по 900000)
+          ansible.builtin.shell: >
+            {{ psql }} -d appdb -c "INSERT INTO events SELECT g, 1 + (random() * 199999)::int, now() -  (random() * interval '365 days'), repeat(md5(random()::text), 5) FROM generate_series({{ item * 900000 + 1 }}, {{ (item +1) * 900000 }}) AS g;"
+          loop: "{{ range(0, 5) | list }}"
+
+        - name: Индексы и статистика
+          ansible.builtin.shell: |
+            {{ psql }} -d appdb -c "ALTER TABLE events ADD PRIMARY KEY (id); CREATE INDEX events_customer_idx ON events (customer_id); ALTER TABLE customers ADD PRIMARY KEY (id); ANALYZE;"

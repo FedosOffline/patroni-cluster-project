@@ -1,0 +1,64 @@
+---
+- name: Автоматический pull-backup
+  hosts: backups
+
+  tasks:
+    - name: Скрипт бэкапа
+      ansible.builtin.copy:
+        dest: /usr/local/bin/pg-pull-backup.sh
+        owner: root
+        mode: "0755"
+        content: |
+          #!/bin/bash
+          set -euo pipefail
+
+          BACKUP_DIR=/var/backups/pg
+          KEEP=3
+          STAMP=$(date +%Y%m%d-%H%M%S)
+          TMP="$BACKUP_DIR/.tmp-$STAMP"
+          TARGET="$BACKUP_DIR/base-$STAMP"
+          export PGPASSFILE=/var/lib/pgbackup/.pgpass
+
+          trap 'rm -rf "$TMP"' ERR
+
+          pg_basebackup -h lb -p 5001 -U replicator -D "$TMP" -Ft -z -X stream -c fast
+
+          mv "$TMP" "$TARGET"
+
+          ls -1dt "$BACKUP_DIR"/base-* | tail -n +$((KEEP + 1)) | xargs -r rm -rf
+          echo "Backup OK: $TARGET"
+    
+    - name: Сервис
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/pg-backup.service
+        content: |
+          [Unit]
+          Description=Pull backup of Patroni cluster (pg_basebackup)
+          After=network-online.target
+
+          [Service]
+          Type=oneshot
+          User=pgbackup
+          ExecStart=/usr/local/bin/pg-pull-backup.sh
+
+    - name: Таймер
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/pg-backup.timer
+        content: |
+          [Unit]
+          Description=Daily pull backup
+
+          [Timer]
+          OnCalendar=*-*-* 03:00:00
+          Persistent=true
+          RandomizedDelaySec=5min
+
+          [Install]
+          WantedBy=timers.target
+
+    - name: Перечитать конфигурацию systemd и включить таймер
+      ansible.builtin.systemd:
+        daemon_reload: true
+        name: pg-backup.timer
+        enabled: true
+        state: started

@@ -1,0 +1,9 @@
+---
+- import_playbook: base.yml
+- import_playbook: etcd.yml
+- import_playbook: postgres_patroni.yml
+- import_playbook: patroni.yml
+- import_playbook: haproxy.yml
+- import_playbook: seed.yml
+- import_playbook: backup.yml
+- import_playbook: backup_job.yml

@@ -1,0 +1,68 @@
+---
+- name: Конфиг Patroni на всех узлах
+  hosts: pg
+  vars:
+    pg_version: 18
+    pg_superuser_password: "project-postgres-pw"
+    pg_replicator_password: "project-replicator-pw"
+    patroni_conf: /etc/patroni/config.yml
+
+  tasks:
+    - name: Установить Python-библиотеку etcd для Patroni
+      ansible.builtin.apt: 
+        name: python3-etcd    #Python клиент etcd, без него Patroni не работает (проверено опытным путем)
+        state: present
+        lock_timeout: 600
+
+    - name: Каталог для конфига
+      ansible.builtin.file:
+        path: /etc/patroni
+        state: directory
+        owner: postgres
+        group: postgres
+        mode: "0750"
+
+    - name: Положить конфиг Patroni
+      ansible.builtin.template:
+        src: patroni.yml.j2
+        dest: "{{ patroni_conf }}"
+        owner: postgres
+        group: postgres
+        mode: "0640"
+      notify: Перезагрузить конфиг Patroni #на случай изменений в файле
+
+    - name: Включить Patroni в автозапуск (еще не старт)
+      ansible.builtin.systemd:
+        name: patroni
+        enabled: true
+
+  handlers:
+    - name: Перезагрузить конфиг Patroni
+      ansible.builtin.command: systemctl try-reload-or-restart patroni
+
+- name: Запуск первого узла (будет лидером)
+  hosts: pg1
+  tasks:
+    - name: Запустить Patroni на pg1
+      ansible.builtin.systemd:
+        name: patroni
+        state: started
+
+    - name: Дождаться, когда pg1 начнет слушать порт
+      ansible.builtin.wait_for:
+        port: 5432
+        timeout: 120
+    
+- name: Запуск остальных узлов (станут репликами)
+  hosts: pg:!pg1
+  serial: 1
+  tasks:
+    - name: Запустить Patroni
+      ansible.builtin.systemd:
+        name: patroni
+        state: started
+
+    - name: Дождаться порта PostgreSQL
+      ansible.builtin.wait_for:
+        port: 5432
+        timeout: 180 

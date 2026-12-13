@@ -1,0 +1,40 @@
+---
+- name: Подготовка PostgreSQL и Patroni
+  hosts: pg
+
+  tasks:
+    - name: Установить PostgreSQL и Patroni
+      ansible.builtin.apt:
+        name:
+          - postgresql
+          - patroni
+        state: present
+        lock_timeout: 600
+    
+    - name: Есть ли уже конфиг Patroni?
+      ansible.builtin.stat:
+        path: /etc/patroni/config.yml
+      register: patroni_cfg
+
+    - name: Узнать, какие кластеры PostgreSQL создал пакет
+      ansible.builtin.command: pg_lsclusters -h
+      register: default_clusters
+      changed_when: false
+
+    - name: Удалить кластер по умолчанию (main)
+      ansible.builtin.command: pg_dropcluster --stop {{ item.split()[0] }} {{ item.split()[1] }}
+      loop: "{{ default_clusters.stdout_lines }}"
+      when: not patroni_cfg.stat.exists
+
+    - name: Выключить и запретить автозапуск PostgreSQL через systemd
+      ansible.builtin.systemd:
+        name: postgresql
+        state: stopped
+        enabled: false
+
+    - name: Остановить Patroni до появления конфига
+      ansible.builtin.systemd:
+        name: patroni
+        state: stopped
+        enabled: false
+      when: not patroni_cfg.stat.exists

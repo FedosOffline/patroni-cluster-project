@@ -1,0 +1,18 @@
+# Руками не править
+ETCD_NAME="{{ inventory_hostname }}"
+# Отдельная директория, чтобы не конфликтовать с одиночным (standalone)кластером, который пакет мог запустить при установке
+ETCD_DATA_DIR="/var/lib/etcd/pg-cluster"
+
+# Слушаем на ip этого узла (ansible_host) для других etcd
+ETCD_LISTEN_PEER_URLS="http://{{ ansible_host }}:2380"
+# Где слушаем клиентов + localhost для etcdctl
+ETCD_LISTEN_CLIENT_URLS="http://{{ ansible_host }}:2379,http://127.0.0.1:2379"
+
+# Что сообщаем остальным участникам о себе
+ETCD_INITIAL_ADVERTISE_PEER_URLS="http://{{ ansible_host }}:2380"
+ETCD_ADVERTISE_CLIENT_URLS="http://{{ ansible_host }}:2379"
+
+# Все участники вида pg1=http://IP:2380,pg2...,pg3... (цикл по группе pg)
+ETCD_INITIAL_CLUSTER="{% for h in groups['pg'] %}{{ h }}=http://{{ hostvars[h].ansible_host }}:2380{% if not loop.last %},{% endif %}{% endfor %}"
+ETCD_INITIAL_CLUSTER_TOKEN="pg-etcd-project"
+ETCD_INITIAL_CLUSTER_STATE="new"

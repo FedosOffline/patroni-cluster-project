@@ -1,0 +1,44 @@
+global
+    log /dev/log local0
+    maxconn 1000
+    user haproxy
+    group haproxy
+
+defaults
+    mode tcp
+    log global
+    timeout connect 5s
+    timeout client 30m
+    timeout server 30m
+    timeout check 3s
+
+# Порт 5000 - только лидер (запись)
+listen pg_primary
+    bind *:5000
+    option httpchk
+    http-check send meth GET uri /primary
+    http-check expect status 200
+    default-server init-state down inter 3s fall 3 rise 2 on-marked-down shutdown-sessions
+{% for h in groups['pg'] %}
+    server {{ h }} {{ hostvars[h].ansible_host }}:5432 check port 8008
+{% endfor %}
+
+# Порт 5001 - только реплики (чтение)
+listen pg_replicas
+    bind *:5001
+    balance roundrobin
+    option httpchk
+    http-check send meth GET uri /replica
+    http-check expect status 200
+    default-server init-state down inter 3s fall 3 rise 2 on-marked-down shutdown-sessions
+{% for h in groups['pg'] %}
+    server {{ h }} {{ hostvars[h].ansible_host }}:5432 check port 8008
+{% endfor %}
+
+# Статистика
+listen stats
+    mode http
+    bind *:7000
+    stats enable
+    stats uri /
+    stats refresh 5s
